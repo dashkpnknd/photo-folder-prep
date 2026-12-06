@@ -137,6 +137,17 @@ class Store:
                     created_at TEXT NOT NULL, file_order_json TEXT,
                     UNIQUE(project_id, folder_name)
                 );
+                CREATE TABLE IF NOT EXISTS bot_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id TEXT NOT NULL REFERENCES projects(id),
+                    batch_id TEXT NOT NULL REFERENCES batches(id),
+                    version_ids_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    sent_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS bot_state (
+                    key TEXT PRIMARY KEY, value TEXT NOT NULL
+                );
             """)
             columns = {row[1] for row in db.execute("PRAGMA table_info(versions)")}
             if "file_order_json" not in columns:
@@ -362,6 +373,11 @@ class Store:
                     for index, original in enumerate(batch["universal_order"], 2):
                         files[str(index) + suffix(original)] = base / "universal" / original
                     results.append(self._create_version(batch["project_id"], batch_id, model, name, None, files))
+                with self._db() as db:
+                    db.execute("""INSERT INTO bot_events
+                        (project_id, batch_id, version_ids_json, created_at)
+                        VALUES (?,?,?,?)""", (batch["project_id"], batch_id,
+                        json.dumps([item["id"] for item in results]), self.now()))
             except Exception:
                 with self._db() as db:
                     for result in results:
@@ -369,6 +385,27 @@ class Store:
                         shutil.rmtree(self.version_path(result), ignore_errors=True)
                 raise
         return results
+
+    def pending_bot_events(self):
+        with self._db() as db:
+            rows = db.execute("""SELECT * FROM bot_events WHERE sent_at IS NULL
+                ORDER BY id LIMIT 20""").fetchall()
+        return [dict(row) for row in rows]
+
+    def mark_bot_event_sent(self, event_id):
+        with self._db() as db:
+            db.execute("UPDATE bot_events SET sent_at=? WHERE id=? AND sent_at IS NULL",
+                       (self.now(), event_id))
+
+    def bot_state(self, key):
+        with self._db() as db:
+            row = db.execute("SELECT value FROM bot_state WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def set_bot_state(self, key, value):
+        with self._db() as db:
+            db.execute("INSERT INTO bot_state (key,value) VALUES (?,?) "
+                       "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
 
     def revise(self, version_id: str, new_folder_name: str):
         old = self.version(version_id)

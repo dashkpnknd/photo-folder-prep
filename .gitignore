@@ -1,0 +1,14 @@
+# Runtime data and local test material must never be published.
+data/
+tests/
+INTEGRATION_REFERENCE.md
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+.env.*
+*.sqlite3
+*.sqlite3-*
+*.zip
+.DS_Store

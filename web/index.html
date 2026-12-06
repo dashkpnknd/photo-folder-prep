@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101c34">
+  <title>Фото / Avito</title>
+  <link rel="stylesheet" href="assets/app.css?v=20261201-blue-2">
+  <script src="assets/app.js?v=20261201-blue-2" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div class="wordmark">Фото<span>/</span>Avito</div>
+      <button class="header-tag" id="new-project" type="button">Новый проект</button>
+    </header>
+    <aside class="rail" aria-label="Разделы проекта">
+      <label class="rail-select-label" for="project-select">Текущий проект</label>
+      <select id="project-select" class="project-select" aria-label="Текущий проект"></select>
+      <nav class="app-nav" aria-label="Основные разделы">
+        <button type="button" class="nav-item active" data-screen="prepare">Собрать папки</button>
+        <button type="button" class="nav-item" data-screen="review">Готовые папки</button>
+      </nav>
+      <div id="model-sidebar" class="model-sidebar" hidden>
+        <div class="rail-heading">Папки товаров</div>
+        <div class="model-list" id="model-list"></div>
+      </div>
+      <div class="rail-bottom" id="rail-help">Одна папка товара содержит одно главное фото.</div>
+    </aside>
+    <main class="main" id="main">
+      <div id="screen-prepare" class="screen">
+        <div class="title-row prepare-title"><div><div class="eyebrow">Шаг 1 · Загрузка фото</div><h1>Собрать папки с фото</h1><p class="subtitle">Загрузите главное фото каждого товара и общие дополнительные фото.</p></div></div>
+        <div id="no-project" class="empty-block" hidden><h2>Сначала создайте проект</h2><p>Укажите город, магазин и ссылку на таблицу проекта.</p><button id="create-first-project" type="button" class="download">Создать проект</button></div>
+        <form id="prepare-form" class="prepare-form">
+          <div class="input-grid">
+            <section class="input-section"><div class="step-number">01</div><h2>Главное фото каждого товара</h2><p>Внутри выбранной папки должна быть папка на каждый товар. В ней — одно главное фото.</p><label class="file-picker" for="sources-input">Выбрать папки товаров</label><input id="sources-input" type="file" webkitdirectory directory multiple><div class="input-result" id="sources-result">Папка не выбрана</div></section>
+            <section class="input-section"><div class="step-number">02</div><h2>Общие дополнительные фото</h2><p>Они добавятся после главного фото в каждую готовую папку.</p><label class="file-picker" for="universal-input">Выбрать фотографии</label><input id="universal-input" type="file" accept="image/*" multiple><div class="input-result" id="universal-result">Фотографии не выбраны</div></section>
+          </div>
+          <div id="universal-order" class="order-section" hidden><h3>Порядок дополнительных фото</h3><p>Первое из этого списка получит номер 2.</p><ol id="universal-list"></ol></div>
+          <div id="names-section" class="names-section" hidden><div class="section-heading"><div><h3>Имена готовых папок</h3><p>Имена заполнены автоматически. При необходимости измените их перед сборкой.</p></div><div class="mini-label" id="model-count"></div></div><div id="name-list"></div></div>
+          <div class="submit-row"><div id="prepare-message" class="form-message" role="status" aria-live="polite"></div><button id="build-button" class="download" type="submit" disabled>Сформировать папки</button></div>
+        </form>
+      </div>
+      <div id="screen-review" class="screen" hidden>
+        <div id="no-versions" class="empty-block" hidden><h2>Готовых папок пока нет</h2><p>Загрузите исходные и дополнительные фотографии, затем запустите формирование.</p><button type="button" class="download" id="go-prepare">Подготовить папки</button></div>
+        <div id="review-content" hidden>
+          <div class="title-row review-title"><div><div class="eyebrow">Папка товара</div><h1 id="review-title"></h1></div><button class="download" type="button" id="download-folder">Скачать папку</button></div>
+          <div class="version-bar"><div class="version-control" id="version-control"><label for="version-select">Версия</label><select id="version-select"></select></div><div class="folder-name-group"><span>Имя готовой папки</span><strong class="folder-exact-name" id="folder-exact-name"></strong></div></div>
+          <div class="content"><section class="viewer" aria-label="Просмотр фотографий"><div class="viewer-top"><strong>Фото в папке</strong><span id="viewer-count"></span></div><div class="stage"><img id="stage-image" alt="Выбранная фотография"><div class="stage-indicator" id="stage-indicator"></div><div class="stage-count" id="stage-count"></div></div><div class="filmstrip" id="filmstrip" role="group" aria-label="Фотографии папки"></div></section><aside class="inspector" aria-label="Выбранный файл"><div class="inspector-kicker" id="file-index"></div><h2 id="file-title"></h2><p class="type" id="file-kind"></p><div class="inspector-actions"><button class="secondary" type="button" id="replace-photo">Заменить фото</button><button class="secondary" type="button" id="rename-photo">Изменить имя файла</button></div><div class="inspector-foot">После правки создаётся новая версия папки. Прежняя сохраняется.</div></aside></div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <input id="replacement-input" type="file" accept="image/*" class="sr-only" aria-label="Новое фото">
+  <dialog id="project-dialog"><form id="project-form"><div class="dialog-kicker">Новый проект</div><h2>Создать проект</h2><label for="city-input">Город</label><input id="city-input" type="text" required><label for="shop-input">Название магазина</label><input id="shop-input" type="text" required><label for="sheet-input">Ссылка на Google-таблицу проекта</label><input id="sheet-input" type="url" required placeholder="https://..."><p>Ссылка сохранится в проекте. Автоматическая запись в таблицу будет подключена после согласования её структуры.</p><div class="dialog-error" id="project-error" role="alert"></div><div class="dialog-actions"><button type="button" data-close="project-dialog">Отмена</button><button type="submit">Создать проект</button></div></form></dialog>
+  <dialog id="revision-dialog"><form id="revision-form"><div class="dialog-kicker">Правка фото</div><h2>Создать новую версию папки</h2><label for="revision-name">Имя новой папки</label><input id="revision-name" type="text" required><p>Имя предложено автоматически. После создания версии выбранный файл будет изменён, а прежняя папка сохранится.</p><div class="dialog-error" id="revision-error" role="alert"></div><div class="dialog-actions"><button type="button" data-close="revision-dialog">Отмена</button><button type="submit">Продолжить</button></div></form></dialog>
+  <dialog id="rename-dialog"><form id="rename-form"><div class="dialog-kicker">Правка фото</div><h2>Изменить имя файла</h2><label for="new-file-name">Новое имя файла</label><input id="new-file-name" type="text" required><div class="dialog-error" id="rename-error" role="alert"></div><div class="dialog-actions"><button type="button" data-close="rename-dialog">Отмена</button><button type="submit">Сохранить</button></div></form></dialog>
+  <div class="toast" id="toast" hidden role="status"></div>
+</body>
+</html>

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 
@@ -15,7 +15,12 @@ class CloudreveError(RuntimeError):
 
 
 def child_uri(parent: str, name: str) -> str:
-    if not parent.startswith("cloudreve://my/") or not name or "/" in name or "\\" in name:
+    root = "cloudreve://my"
+    if (not isinstance(parent, str) or not (parent == root or parent.startswith(root + "/"))
+            or not name or "/" in name or "\\" in name or name in {".", ".."}):
+        raise CloudreveError("Invalid Cloudreve destination")
+    segments = unquote(parent[len(root):]).split("/")[1:]
+    if any(segment in {"", ".", ".."} or "\\" in segment for segment in segments):
         raise CloudreveError("Invalid Cloudreve destination")
     return parent.rstrip("/") + "/" + quote(name, safe="")
 
@@ -91,6 +96,35 @@ class CloudreveClient:
             next_token = ((data or {}).get("pagination") or {}).get("next_token")
             if not next_token:
                 return files
+
+    def direct_links(self, uris: list[str]) -> list[str]:
+        if not uris or len(set(uris)) != len(uris):
+            raise CloudreveError("Photo files for direct links are invalid")
+        result = self._call("PUT", "/file/source", payload={"uris": uris})
+        by_uri = {}
+        expected_prefix = self.base_url.removesuffix("/api/v4") + "/f/"
+        for item in result or []:
+            if not isinstance(item, dict) or item.get("file_url") not in uris:
+                raise CloudreveError("Cloudreve returned an unexpected photo link")
+            link = item.get("link")
+            if not isinstance(link, str) or not link.startswith(expected_prefix):
+                raise CloudreveError("Cloudreve did not return a public direct link")
+            by_uri[item["file_url"]] = link
+        if set(by_uri) != set(uris):
+            raise CloudreveError("Cloudreve did not link every photo")
+        links = [by_uri[uri] for uri in uris]
+        for link in links:
+            try:
+                with self._http.stream("GET", link, headers={"Range": "bytes=0-63"},
+                                       follow_redirects=True) as response:
+                    response.raise_for_status()
+                    if not response.headers.get("Content-Type", "").startswith("image/"):
+                        raise CloudreveError("A public photo link is not an image")
+                    if not next(response.iter_bytes(), b""):
+                        raise CloudreveError("A public photo link is empty")
+            except httpx.HTTPError:
+                raise CloudreveError("A public photo link cannot be opened") from None
+        return links
 
 
 def load_client(path: Path):

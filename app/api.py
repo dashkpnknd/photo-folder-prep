@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import threading
 from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -15,11 +17,14 @@ from pydantic import BaseModel
 
 from .core import InputError, Store, component
 from .cloudreve import CloudreveError, child_uri, load_client
+from .sheets import (GoogleSheetClient, SheetError, load_mapping, plan_folder_name,
+                     plan_photo_columns, resolve_target_key, sync_folder_name, sync_photo_columns)
 
 
 store = Store(Path(os.environ.get("AVITO_DATA_DIR", "./data")))
 app = FastAPI(title="Avito folder preparation API", docs_url=None,
               redoc_url=None, openapi_url=None)
+sheet_write_lock = threading.Lock()
 
 
 @app.middleware("http")
@@ -88,12 +93,121 @@ def cloud_destinations():
     return value
 
 
+def cloud_mode(project_id: str) -> str:
+    raw = os.environ.get("AVITO_CLOUD_PROJECT_MODES_JSON", "{}")
+    try:
+        modes = json.loads(raw)
+    except json.JSONDecodeError:
+        raise InputError("Cloud project modes are invalid") from None
+    if not isinstance(modes, dict):
+        raise InputError("Cloud project modes are invalid")
+    mode = modes.get(project_id, os.environ.get("AVITO_CLOUD_MODE", "test"))
+    if mode not in {"test", "production"}:
+        raise InputError("Cloud storage mode is invalid")
+    return mode
+
+
+def checked_cloud_destination(project_id: str) -> str | None:
+    destination = cloud_destinations().get(project_id)
+    if destination is None:
+        return None
+    mode = cloud_mode(project_id)
+    if mode == "test":
+        test_root = os.environ.get("AVITO_CLOUD_TEST_ROOT", "cloudreve://my/Codex QA Avito 2026-12-07")
+        if not (unquote(destination).startswith(unquote(test_root).rstrip("/") + "/")):
+            raise InputError("Test project destination must stay inside the test cloud area")
+    child_uri(destination, "probe")
+    return destination
+
+
+def sheet_settings(project_id):
+    config_file = os.environ.get("AVITO_SHEETS_CONFIG_FILE")
+    credentials_file = os.environ.get("AVITO_GOOGLE_CREDENTIALS_FILE")
+    if not config_file:
+        return None
+    mapping = load_mapping(Path(config_file), project_id)
+    if not mapping:
+        return None
+    if not credentials_file:
+        raise SheetError("Google Sheets credentials are unavailable")
+    return mapping, Path(credentials_file)
+
+
+def sync_published_sheet(version_id):
+    version = store.version(version_id)
+    publication = version["publication"]
+    if not publication or publication["status"] != "complete":
+        raise InputError("Upload the folder before writing its name to the Sheet")
+    settings = sheet_settings(version["project_id"])
+    if not settings:
+        raise InputError("Google Sheet mapping is not configured for this project")
+    with sheet_write_lock:
+        mapping, credentials_file = settings
+        try:
+            project = store.project(version["project_id"])
+            target = resolve_target_key(project, version, mapping)
+            versions = store.list_versions(version["project_id"])
+            current_index = next(i for i, item in enumerate(versions) if item["id"] == version_id)
+            related = [(i, item) for i, item in enumerate(versions) if item["sheet_sync"]
+                       and resolve_target_key(project, item, mapping) == target]
+            if any(i > current_index for i, _ in related):
+                raise InputError("A newer version already updated this product in the Sheet")
+            previous_names = {item["folder_name"] for _, item in related}
+            client = GoogleSheetClient(credentials_file)
+            if mapping.get("sync_images"):
+                cloud_credentials = os.environ.get("AVITO_CLOUD_CREDENTIALS_FILE")
+                if not cloud_credentials:
+                    raise CloudreveError("Cloud credentials are unavailable for photo links")
+                cloud = load_client(Path(cloud_credentials))
+                try:
+                    uris = [child_uri(publication["uri"], name) for name in version["files"]]
+                    image_urls = cloud.direct_links(uris)
+                finally:
+                    cloud.close()
+                cells = sync_photo_columns(client, project, version, mapping, image_urls, previous_names)
+            else:
+                cells = sync_folder_name(client, project, version, mapping, previous_names)
+        except SheetError:
+            raise
+        except CloudreveError:
+            raise
+        except InputError:
+            raise
+        except Exception:
+            raise SheetError("Could not update the Google Sheet") from None
+        return store.mark_sheet_synced(version_id, cells)
+
+
+def preflight_sheet(version: dict) -> None:
+    settings = sheet_settings(version["project_id"])
+    if not settings:
+        return
+    mapping, credentials_file = settings
+    project = store.project(version["project_id"])
+    target = resolve_target_key(project, version, mapping)
+    previous_names = {item["folder_name"] for item in store.list_versions(version["project_id"])
+                      if item["sheet_sync"] and resolve_target_key(project, item, mapping) == target}
+    client = GoogleSheetClient(credentials_file)
+    if mapping.get("sync_images"):
+        plan_photo_columns(client, project, version, mapping, previous_names=previous_names)
+    else:
+        plan_folder_name(client, project, version, mapping, previous_names)
+
+
 @app.get("/projects/{project_id}/storage")
 def project_storage(project_id: str):
     try:
         store.project(project_id)
-        configured = project_id in cloud_destinations() and bool(os.environ.get("AVITO_CLOUD_CREDENTIALS_FILE"))
-        return {"enabled": configured, "mode": os.environ.get("AVITO_CLOUD_MODE", "test") if configured else None}
+        configured = bool(checked_cloud_destination(project_id)) and bool(os.environ.get("AVITO_CLOUD_CREDENTIALS_FILE"))
+        settings = sheet_settings(project_id)
+        result = {"enabled": configured, "mode": cloud_mode(project_id) if configured else None,
+                  "sheet_enabled": bool(settings)}
+        if settings and settings[0].get("name_template"):
+            result["name_template"] = settings[0]["name_template"]
+            result["folder_targets"] = [
+                {"key": key, "aliases": rule.get("aliases", [])}
+                for key, rule in settings[0]["models"].items()]
+        return result
     except Exception as exc:
         fail(exc)
 
@@ -172,8 +286,18 @@ if web_dir.exists():
 @app.post("/batches/{batch_id}/versions", status_code=201)
 def build(batch_id: str, body: BuildIn):
     try:
+        batch = store.batch(batch_id)
+        settings = sheet_settings(batch["project_id"])
+        if settings:
+            project = store.project(batch["project_id"])
+            targets = [resolve_target_key(project, {"model": model, "folder_name": name}, settings[0])
+                       for model, name in body.names.items()]
+            if len(set(targets)) != len(targets):
+                raise InputError("Two input folders point to the same prepared photo folder")
         return store.build(batch_id, body.names)
     except Exception as exc:
+        if isinstance(exc, SheetError):
+            raise HTTPException(400, str(exc)) from None
         fail(exc)
 
 
@@ -197,36 +321,56 @@ def get_version(version_id: str):
 def publish_version(version_id: str):
     try:
         version = store.version(version_id)
-        destination = cloud_destinations().get(version["project_id"])
+        destination = checked_cloud_destination(version["project_id"])
         credentials_file = os.environ.get("AVITO_CLOUD_CREDENTIALS_FILE")
         if not destination or not credentials_file:
             raise InputError("Cloud storage is not configured for this project")
+        if not version["publication"]:
+            preflight_sheet(version)
         uri = child_uri(destination, version["folder_name"])
-        if not store.claim_publication(version_id, uri):
-            return store.publication(version_id)
-        version = store.version(version_id)
-        client = None
-        try:
-            client = load_client(Path(credentials_file))
-            client.create_folder(uri)
-            expected = {}
-            for name in version["files"]:
-                path = store.version_path(version) / name
-                expected[name] = path.stat().st_size
-                client.upload_file(child_uri(uri, name), path)
-            actual = {item["name"]: item["size"] for item in client.list_folder(uri)}
-            if actual != expected:
-                raise CloudreveError("Uploaded folder contents differ from the source")
-            return store.finish_publication(version_id)
-        except Exception as exc:
-            store.fail_publication(version_id)
-            if isinstance(exc, CloudreveError):
-                raise HTTPException(502, str(exc)) from None
-            raise
-        finally:
-            if client:
-                client.close()
+        if store.claim_publication(version_id, uri):
+            version = store.version(version_id)
+            client = None
+            try:
+                client = load_client(Path(credentials_file))
+                client.create_folder(uri)
+                expected = {}
+                for name in version["files"]:
+                    path = store.version_path(version) / name
+                    expected[name] = path.stat().st_size
+                    client.upload_file(child_uri(uri, name), path)
+                actual = {item["name"]: item["size"] for item in client.list_folder(uri)}
+                if actual != expected:
+                    raise CloudreveError("Uploaded folder contents differ from the source")
+                store.finish_publication(version_id)
+            except Exception as exc:
+                store.fail_publication(version_id)
+                if isinstance(exc, CloudreveError):
+                    raise HTTPException(502, str(exc)) from None
+                raise
+            finally:
+                if client:
+                    client.close()
+        if sheet_settings(version["project_id"]) and not store.sheet_sync(version_id):
+            sync_published_sheet(version_id)
+        return store.publication(version_id)
     except Exception as exc:
+        if isinstance(exc, SheetError):
+            raise HTTPException(400, str(exc)) from None
+        if isinstance(exc, CloudreveError):
+            raise HTTPException(502, str(exc)) from None
+        fail(exc)
+
+
+@app.post("/versions/{version_id}/sync-sheet")
+def sync_sheet(version_id: str):
+    try:
+        return sync_published_sheet(version_id)
+    except Exception as exc:
+        if isinstance(exc, SheetError):
+            raise HTTPException(502, str(exc)) from None
+        if isinstance(exc, CloudreveError):
+            raise HTTPException(502, str(exc)) from None
         fail(exc)
 
 

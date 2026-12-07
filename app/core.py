@@ -1,4 +1,4 @@
-"""Local preparation of Avito photo folders. No external publication occurs here."""
+"""Prepare versioned Avito photo folders and track external handoff state."""
 
 from __future__ import annotations
 
@@ -154,6 +154,11 @@ class Store:
                     status TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     published_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS sheet_syncs (
+                    version_id TEXT PRIMARY KEY REFERENCES versions(id),
+                    cells_json TEXT NOT NULL,
+                    synced_at TEXT NOT NULL
                 );
             """)
             columns = {row[1] for row in db.execute("PRAGMA table_info(versions)")}
@@ -323,6 +328,7 @@ class Store:
         result = dict(row)
         result["files"] = json.loads(result.pop("file_order_json"))
         result["publication"] = self.publication(version_id)
+        result["sheet_sync"] = self.sheet_sync(version_id)
         return result
 
     def publication(self, version_id):
@@ -352,6 +358,30 @@ class Store:
         with self._db() as db:
             db.execute("UPDATE publications SET status='failed' WHERE version_id=? AND status='uploading'",
                        (version_id,))
+
+    def sheet_sync(self, version_id):
+        with self._db() as db:
+            row = db.execute("SELECT * FROM sheet_syncs WHERE version_id=?", (version_id,)).fetchone()
+        if not row:
+            return None
+        result = dict(row)
+        result["cells"] = json.loads(result.pop("cells_json"))
+        return result
+
+    def mark_sheet_synced(self, version_id, cells):
+        with self._db() as db:
+            db.execute("INSERT OR REPLACE INTO sheet_syncs VALUES (?,?,?)",
+                       (version_id, json.dumps(cells, ensure_ascii=False), self.now()))
+        return self.sheet_sync(version_id)
+
+    def newer_synced_version(self, version_id):
+        version = self.version(version_id)
+        with self._db() as db:
+            row = db.execute("""SELECT 1 FROM versions AS newer
+                JOIN sheet_syncs AS synced ON synced.version_id = newer.id
+                WHERE newer.project_id=? AND newer.model=? AND newer.created_at>?
+                LIMIT 1""", (version["project_id"], version["model"], version["created_at"])).fetchone()
+        return bool(row)
 
     def version_path(self, version):
         return self.root / "projects" / version["project_id"] / "versions" / version["id"]

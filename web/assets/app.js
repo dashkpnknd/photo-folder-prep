@@ -118,8 +118,44 @@ function sourceRows(files) {
   return rows;
 }
 
+function folderTarget(model) {
+  const wanted = model.normalize('NFC').toLocaleLowerCase('ru-RU').trim();
+  return state.storage?.folder_targets?.find(target =>
+    [target.key, ...target.aliases].some(alias => alias.normalize('NFC').toLocaleLowerCase('ru-RU').trim() === wanted)
+  );
+}
+
+function folderTargetFromPreparedName(name) {
+  if (!state.storage?.folder_targets || !state.storage?.name_template) return null;
+  const marker = state.storage.name_template.split('{model}')[1]?.split('{')[0] || '';
+  return state.storage.folder_targets.find(target => name.startsWith(target.key + marker)) || null;
+}
+
+function formattedFolderName(model, today) {
+  if (state.storage?.name_template) {
+    const [day, month] = today.split('.');
+    return state.storage.name_template
+      .replaceAll('{model}', model)
+      .replaceAll('{shop}', state.project.shop)
+      .replaceAll('{city}', state.project.city)
+      .replaceAll('{date_ddmm}', `${day}${month}`);
+  }
+  return `${model} — ${state.project.city} — ${state.project.shop} — ${today}`;
+}
+
 function suggestedFolderName(model, usedNames, today) {
-  const base = `${model} — ${state.project.city} — ${state.project.shop} — ${today}`;
+  if (state.storage?.name_template) {
+    const base = formattedFolderName(folderTarget(model)?.key || model, today);
+    let name = base;
+    let number = 1;
+    while (usedNames.has(name)) {
+      name = `${base} (${number})`;
+      number += 1;
+    }
+    usedNames.add(name);
+    return name;
+  }
+  const base = formattedFolderName(model, today);
   let version = state.versions.filter(item => item.model === model).length + 1;
   let name = `${base} — v${version}`;
   while (usedNames.has(name)) {
@@ -152,7 +188,20 @@ function renderNames() {
     input.className = 'folder-name-input';
     input.dataset.model = row.model;
     input.type = 'text';
-    input.value = suggestedFolderName(row.model, usedNames, today);
+    input.value = state.storage?.folder_targets && !folderTarget(row.model)
+      ? '' : suggestedFolderName(row.model, usedNames, today);
+    if (state.storage?.folder_targets) {
+      input.placeholder = 'Выберите готовую папку из списка';
+      const options = document.createElement('datalist');
+      options.id = `folder-options-${index}`;
+      input.setAttribute('list', options.id);
+      for (const target of state.storage.folder_targets) {
+        const option = document.createElement('option');
+        option.value = formattedFolderName(target.key, today);
+        options.append(option);
+      }
+      wrapper.append(options);
+    }
     input.required = true;
     input.autocomplete = 'off';
     input.setAttribute('aria-label', `Имя готовой папки для ${row.model}`);
@@ -307,14 +356,24 @@ function renderReview() {
   const publishStatus = $('#publish-status');
   const enabled = Boolean(state.storage?.enabled);
   const publication = state.version.publication;
+  const isTest = state.storage?.mode === 'test';
+  const sheetPending = Boolean(state.storage?.sheet_enabled && publication?.status === 'complete' && !state.version.sheet_sync);
   publish.hidden = !enabled;
-  publish.textContent = state.storage?.mode === 'test' ? 'Отправить в тестовое облако' : 'Отправить на диск';
-  publish.disabled = Boolean(publication);
+  publish.textContent = sheetPending ? (isTest ? 'Записать имя в тестовую таблицу' : 'Записать имя в таблицу')
+    : isTest ? 'Отправить в тестовое облако' : 'Отправить в облако';
+  publish.disabled = Boolean(publication && !sheetPending);
   publishStatus.hidden = !enabled;
   publishStatus.className = 'publish-status';
   if (publication?.status === 'complete') {
-    publishStatus.textContent = 'Папка на диске. В Google-таблицу имя пока не записано.';
-    publishStatus.classList.add('complete');
+    if (state.version.sheet_sync) {
+      publishStatus.textContent = isTest
+        ? 'Папка в тестовом облаке. Точное имя записано в тестовую таблицу.'
+        : 'Папка в облаке. Точное имя записано в таблицу.';
+      publishStatus.classList.add('complete');
+    } else {
+      publishStatus.textContent = 'Папка на диске. Имя в Google-таблицу ещё не записано.';
+      publishStatus.classList.add('error');
+    }
   } else if (publication) {
     publishStatus.textContent = 'Загрузка не завершена. Для повторной отправки нужна проверка папки на диске.';
     publishStatus.classList.add('error');
@@ -327,15 +386,18 @@ function renderReview() {
 }
 
 async function publishFolder() {
-  if (!state.version || !state.storage?.enabled || state.version.publication) return;
+  if (!state.version || !state.storage?.enabled) return;
+  const syncOnly = state.version.publication?.status === 'complete'
+    && state.storage?.sheet_enabled && !state.version.sheet_sync;
+  if (state.version.publication && !syncOnly) return;
   const button = $('#publish-folder');
   button.disabled = true;
-  $('#publish-status').textContent = 'Отправляем папку на диск…';
+  $('#publish-status').textContent = syncOnly ? 'Записываем имя в таблицу…' : 'Отправляем папку на диск…';
   try {
-    await request(`/versions/${state.version.id}/publish`, { method: 'POST' });
+    await request(`/versions/${state.version.id}/${syncOnly ? 'sync-sheet' : 'publish'}`, { method: 'POST' });
     await loadVersions();
-    showToast(state.storage?.mode === 'test'
-      ? 'Папка отправлена в тестовое облако. Имя в таблицу пока не записано.'
+    showToast(state.version.sheet_sync ? (state.storage.mode === 'test'
+      ? 'Папка в тестовом облаке, имя записано в таблицу.' : 'Папка в облаке, имя записано в таблицу.')
       : 'Папка отправлена на диск. Имя в таблицу пока не записано.');
   } catch (error) {
     await loadVersions();
@@ -393,7 +455,8 @@ async function ensureEditable(afterCreation) {
     day: '2-digit', month: '2-digit', year: 'numeric',
   }).format(new Date());
   $('#revision-name').value = suggestedFolderName(
-    state.model, new Set(state.versions.map(version => version.folder_name)), today,
+    folderTargetFromPreparedName(state.version.folder_name)?.key || state.model,
+    new Set(state.versions.map(version => version.folder_name)), today,
   );
   $('#revision-error').textContent = '';
   $('#revision-dialog').showModal();

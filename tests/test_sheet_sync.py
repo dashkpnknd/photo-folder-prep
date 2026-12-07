@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import api
@@ -256,6 +257,19 @@ def test_mapping_rejects_one_row_assigned_to_two_products(tmp_path):
         assert False, "expected overlapping row ownership to be rejected"
     except SheetError:
         pass
+
+
+def test_mapping_can_require_ids_for_every_target(tmp_path):
+    rule = mapping()
+    rule["require_ids"] = True
+    rule["models"]["iPhone 13 белый"]["rows"] = [307]
+    path = tmp_path / "mapping.json"
+    path.write_text(json.dumps({"project": rule}), encoding="utf-8")
+    with pytest.raises(SheetError, match="mapping is invalid"):
+        load_mapping(path, "project")
+    rule["models"]["iPhone 13 белый"].pop("rows")
+    path.write_text(json.dumps({"project": rule}), encoding="utf-8")
+    assert load_mapping(path, "project")["require_ids"] is True
 
 
 def test_project_specific_name_template_is_exposed_without_enabling_real_sheet(tmp_path, monkeypatch):

@@ -51,6 +51,8 @@ def load_mapping(path: Path, project_id: str) -> dict | None:
     template = mapping.get("name_template")
     if not isinstance(mapping.get("sync_images", False), bool):
         raise SheetError("Photo link synchronization setting is invalid")
+    if not isinstance(mapping.get("require_ids", False), bool):
+        raise SheetError("Product ID requirement is invalid")
     if template is not None:
         if (not isinstance(template, str) or "{model}" not in template
                 or "{date_ddmm}" not in template or len(template) > 160
@@ -65,6 +67,7 @@ def load_mapping(path: Path, project_id: str) -> dict | None:
                 or not isinstance(rule.get("ids", []), list)
                 or not isinstance(rule.get("rows", []), list)
                 or not (rule.get("ids") or rule.get("rows"))
+                or (mapping.get("require_ids", False) and (not rule.get("ids") or rule.get("rows")))
                 or any(not isinstance(item, str) or not item for item in rule.get("ids", []))
                 or any(not isinstance(row, int) or isinstance(row, bool) or row < 3
                        for row in rule.get("rows", []))):

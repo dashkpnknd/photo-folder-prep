@@ -5,7 +5,7 @@ const basePath = window.location.pathname.startsWith('/avito/') ? '/avito' : '';
 const state = {
   projects: [], project: null, sourceFiles: [], universalFiles: [],
   batchId: null, versions: [], model: null, version: null, fileIndex: 0,
-  nextEdit: null, screen: 'prepare',
+  nextEdit: null, screen: 'prepare', storage: null,
 };
 
 async function request(path, options = {}) {
@@ -85,12 +85,17 @@ async function loadProjects(preferredId = null) {
   state.project = state.projects.find(project => project.id === saved) || state.projects[0] || null;
   if (state.project) localStorage.setItem('avito-project', state.project.id);
   renderProjects();
+  await loadStorage();
   await loadVersions();
+}
+
+async function loadStorage() {
+  state.storage = state.project ? await request(`/projects/${state.project.id}/storage`) : null;
 }
 
 async function loadVersions() {
   state.versions = state.project ? await request(`/projects/${state.project.id}/versions`) : [];
-  if (!state.versions.some(version => version.id === state.version?.id)) state.version = null;
+  state.version = state.versions.find(version => version.id === state.version?.id) || null;
   renderReview();
 }
 
@@ -298,7 +303,44 @@ function renderReview() {
   }
   select.value = state.version.id;
   $('#folder-exact-name').textContent = state.version.folder_name;
+  const publish = $('#publish-folder');
+  const publishStatus = $('#publish-status');
+  const enabled = Boolean(state.storage?.enabled);
+  const publication = state.version.publication;
+  publish.hidden = !enabled;
+  publish.textContent = state.storage?.mode === 'test' ? 'Отправить в тестовое облако' : 'Отправить на диск';
+  publish.disabled = Boolean(publication);
+  publishStatus.hidden = !enabled;
+  publishStatus.className = 'publish-status';
+  if (publication?.status === 'complete') {
+    publishStatus.textContent = 'Папка на диске. В Google-таблицу имя пока не записано.';
+    publishStatus.classList.add('complete');
+  } else if (publication) {
+    publishStatus.textContent = 'Загрузка не завершена. Для повторной отправки нужна проверка папки на диске.';
+    publishStatus.classList.add('error');
+  } else {
+    publishStatus.textContent = state.storage?.mode === 'test'
+      ? 'После проверки фото отправьте эту версию в отдельную тестовую папку на диске.'
+      : 'После проверки фото отправьте эту версию на диск.';
+  }
   renderFile();
+}
+
+async function publishFolder() {
+  if (!state.version || !state.storage?.enabled || state.version.publication) return;
+  const button = $('#publish-folder');
+  button.disabled = true;
+  $('#publish-status').textContent = 'Отправляем папку на диск…';
+  try {
+    await request(`/versions/${state.version.id}/publish`, { method: 'POST' });
+    await loadVersions();
+    showToast(state.storage?.mode === 'test'
+      ? 'Папка отправлена в тестовое облако. Имя в таблицу пока не записано.'
+      : 'Папка отправлена на диск. Имя в таблицу пока не записано.');
+  } catch (error) {
+    await loadVersions();
+    showToast(error.message);
+  }
 }
 
 function fileUrl(versionId, filename) {
@@ -345,7 +387,7 @@ function renderFile() {
 
 async function ensureEditable(afterCreation) {
   const hasChild = state.versions.some(version => version.parent_id === state.version.id);
-  if (state.version.parent_id && !hasChild) return afterCreation();
+  if (state.version.parent_id && !hasChild && !state.version.publication) return afterCreation();
   state.nextEdit = afterCreation;
   const today = new Intl.DateTimeFormat('ru-RU', {
     day: '2-digit', month: '2-digit', year: 'numeric',
@@ -442,7 +484,7 @@ function wireEvents() {
     state.model = null; state.version = null;
     clearPreparation();
     if (state.project) localStorage.setItem('avito-project', state.project.id);
-    renderProjects(); await loadVersions(); showScreen('prepare');
+    renderProjects(); await loadStorage(); await loadVersions(); showScreen('prepare');
   });
   $$('.nav-item').forEach(button => button.addEventListener('click', () => showScreen(button.dataset.screen)));
   $('#go-prepare').addEventListener('click', () => showScreen('prepare'));
@@ -474,6 +516,7 @@ function wireEvents() {
   $('#download-folder').addEventListener('click', () => {
     if (state.version) window.location.href = `${basePath}/versions/${state.version.id}/download`;
   });
+  $('#publish-folder').addEventListener('click', publishFolder);
   $('#replace-photo').addEventListener('click', () => $('#replacement-input').click());
   $('#replacement-input').addEventListener('change', async event => {
     await replacePhoto(event.target.files?.[0]); event.target.value = '';

@@ -14,6 +14,7 @@ from starlette.background import BackgroundTask
 from pydantic import BaseModel
 
 from .core import InputError, Store, component
+from .cloudreve import CloudreveError, child_uri, load_client
 
 
 store = Store(Path(os.environ.get("AVITO_DATA_DIR", "./data")))
@@ -72,6 +73,27 @@ def get_projects():
 def get_project(project_id: str):
     try:
         return store.project(project_id)
+    except Exception as exc:
+        fail(exc)
+
+
+def cloud_destinations():
+    raw = os.environ.get("AVITO_CLOUD_PROJECTS_JSON", "{}")
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        raise RuntimeError("Invalid cloud project configuration") from None
+    if not isinstance(value, dict):
+        raise RuntimeError("Invalid cloud project configuration")
+    return value
+
+
+@app.get("/projects/{project_id}/storage")
+def project_storage(project_id: str):
+    try:
+        store.project(project_id)
+        configured = project_id in cloud_destinations() and bool(os.environ.get("AVITO_CLOUD_CREDENTIALS_FILE"))
+        return {"enabled": configured, "mode": os.environ.get("AVITO_CLOUD_MODE", "test") if configured else None}
     except Exception as exc:
         fail(exc)
 
@@ -167,6 +189,43 @@ def list_versions(project_id: str):
 def get_version(version_id: str):
     try:
         return store.version(version_id)
+    except Exception as exc:
+        fail(exc)
+
+
+@app.post("/versions/{version_id}/publish")
+def publish_version(version_id: str):
+    try:
+        version = store.version(version_id)
+        destination = cloud_destinations().get(version["project_id"])
+        credentials_file = os.environ.get("AVITO_CLOUD_CREDENTIALS_FILE")
+        if not destination or not credentials_file:
+            raise InputError("Cloud storage is not configured for this project")
+        uri = child_uri(destination, version["folder_name"])
+        if not store.claim_publication(version_id, uri):
+            return store.publication(version_id)
+        version = store.version(version_id)
+        client = None
+        try:
+            client = load_client(Path(credentials_file))
+            client.create_folder(uri)
+            expected = {}
+            for name in version["files"]:
+                path = store.version_path(version) / name
+                expected[name] = path.stat().st_size
+                client.upload_file(child_uri(uri, name), path)
+            actual = {item["name"]: item["size"] for item in client.list_folder(uri)}
+            if actual != expected:
+                raise CloudreveError("Uploaded folder contents differ from the source")
+            return store.finish_publication(version_id)
+        except Exception as exc:
+            store.fail_publication(version_id)
+            if isinstance(exc, CloudreveError):
+                raise HTTPException(502, str(exc)) from None
+            raise
+        finally:
+            if client:
+                client.close()
     except Exception as exc:
         fail(exc)
 

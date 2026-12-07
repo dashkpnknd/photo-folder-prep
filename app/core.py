@@ -148,6 +148,13 @@ class Store:
                 CREATE TABLE IF NOT EXISTS bot_state (
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS publications (
+                    version_id TEXT PRIMARY KEY REFERENCES versions(id),
+                    uri TEXT NOT NULL UNIQUE,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    published_at TEXT
+                );
             """)
             columns = {row[1] for row in db.execute("PRAGMA table_info(versions)")}
             if "file_order_json" not in columns:
@@ -315,7 +322,36 @@ class Store:
             raise KeyError("Version not found")
         result = dict(row)
         result["files"] = json.loads(result.pop("file_order_json"))
+        result["publication"] = self.publication(version_id)
         return result
+
+    def publication(self, version_id):
+        with self._db() as db:
+            row = db.execute("SELECT * FROM publications WHERE version_id=?", (version_id,)).fetchone()
+        return dict(row) if row else None
+
+    def claim_publication(self, version_id, uri):
+        self.version(version_id)
+        with self.lock, self._db() as db:
+            existing = db.execute("SELECT * FROM publications WHERE version_id=?", (version_id,)).fetchone()
+            if existing:
+                if existing["status"] == "complete":
+                    return False
+                raise InputError("Previous upload needs review before retrying")
+            db.execute("INSERT INTO publications VALUES (?,?,?,?,?)",
+                       (version_id, uri, "uploading", self.now(), None))
+        return True
+
+    def finish_publication(self, version_id):
+        with self._db() as db:
+            db.execute("UPDATE publications SET status='complete', published_at=? WHERE version_id=?",
+                       (self.now(), version_id))
+        return self.publication(version_id)
+
+    def fail_publication(self, version_id):
+        with self._db() as db:
+            db.execute("UPDATE publications SET status='failed' WHERE version_id=? AND status='uploading'",
+                       (version_id,))
 
     def version_path(self, version):
         return self.root / "projects" / version["project_id"] / "versions" / version["id"]
@@ -415,13 +451,13 @@ class Store:
 
     def replace_file(self, version_id: str, filename: str, content):
         version = self.version(version_id)
-        self._check_editable(version)
         component(filename)
         suffix(filename)
         if filename not in version["files"]:
             raise KeyError("File not found")
         target = self.version_path(version) / filename
         with self.lock:
+            self._check_editable(version)
             fd, temp_name = tempfile.mkstemp(dir=target.parent)
             try:
                 with os.fdopen(fd, "wb") as output:
@@ -440,7 +476,6 @@ class Store:
 
     def rename_file(self, version_id: str, old_name: str, new_name: str):
         version = self.version(version_id)
-        self._check_editable(version)
         component(old_name)
         component(new_name)
         suffix(new_name)
@@ -451,6 +486,7 @@ class Store:
         if IMAGE_FORMATS.get(suffix(old_name)) != IMAGE_FORMATS.get(suffix(new_name)):
             raise InputError("The new name must keep the image format")
         with self.lock:
+            self._check_editable(version)
             old_path = self.version_path(version) / old_name
             new_path = self.version_path(version) / new_name
             order = [new_name if name == old_name else name for name in version["files"]]
@@ -465,6 +501,8 @@ class Store:
         return self.version(version_id)
 
     def _check_editable(self, version):
+        if self.publication(version["id"]):
+            raise InputError("Create a new revision before editing an uploaded folder")
         if not version["parent_id"]:
             raise InputError("Create a new named revision before editing files")
         with self._db() as db:

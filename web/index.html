@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101c34">
   <title>Фото / Avito</title>
-  <link rel="stylesheet" href="assets/app.css?v=20261201-blue-2">
-  <script src="assets/app.js?v=20261201-blue-2" defer></script>
+  <link rel="stylesheet" href="assets/app.css?v=20261207-cloud-test">
+  <script src="assets/app.js?v=20261207-cloud-test" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -44,8 +44,9 @@
       <div id="screen-review" class="screen" hidden>
         <div id="no-versions" class="empty-block" hidden><h2>Готовых папок пока нет</h2><p>Загрузите исходные и дополнительные фотографии, затем запустите формирование.</p><button type="button" class="download" id="go-prepare">Подготовить папки</button></div>
         <div id="review-content" hidden>
-          <div class="title-row review-title"><div><div class="eyebrow">Папка товара</div><h1 id="review-title"></h1></div><button class="download" type="button" id="download-folder">Скачать папку</button></div>
+          <div class="title-row review-title"><div><div class="eyebrow">Папка товара</div><h1 id="review-title"></h1></div><div class="review-actions"><button class="secondary" type="button" id="download-folder">Скачать папку</button><button class="download" type="button" id="publish-folder" hidden>Отправить в тестовое облако</button></div></div>
           <div class="version-bar"><div class="version-control" id="version-control"><label for="version-select">Версия</label><select id="version-select"></select></div><div class="folder-name-group"><span>Имя готовой папки</span><strong class="folder-exact-name" id="folder-exact-name"></strong></div></div>
+          <div class="publish-status" id="publish-status" hidden role="status" aria-live="polite"></div>
           <div class="content"><section class="viewer" aria-label="Просмотр фотографий"><div class="viewer-top"><strong>Фото в папке</strong><span id="viewer-count"></span></div><div class="stage"><img id="stage-image" alt="Выбранная фотография"><div class="stage-indicator" id="stage-indicator"></div><div class="stage-count" id="stage-count"></div></div><div class="filmstrip" id="filmstrip" role="group" aria-label="Фотографии папки"></div></section><aside class="inspector" aria-label="Выбранный файл"><div class="inspector-kicker" id="file-index"></div><h2 id="file-title"></h2><p class="type" id="file-kind"></p><div class="inspector-actions"><button class="secondary" type="button" id="replace-photo">Заменить фото</button><button class="secondary" type="button" id="rename-photo">Изменить имя файла</button></div><div class="inspector-foot">После правки создаётся новая версия папки. Прежняя сохраняется.</div></aside></div>
         </div>
       </div>

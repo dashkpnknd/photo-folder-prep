@@ -19,6 +19,14 @@ def project_label(project):
     return f"{project['city']} / {project['shop']}"
 
 
+def item_word(count):
+    if count % 10 == 1 and count % 100 != 11:
+        return "товар"
+    if count % 10 in (2, 3, 4) and count % 100 not in (12, 13, 14):
+        return "товара"
+    return "товаров"
+
+
 def chunks(header, lines, limit=3800):
     message = header
     for line in lines:
@@ -43,7 +51,7 @@ def status_messages(store):
         latest = {}
         for version in store.list_versions(project["id"]):
             latest[version["model"]] = version
-        header = f"На сайте · {project_label(project)} · {len(latest)} товаров"
+        header = f"На сайте · {project_label(project)} · {len(latest)} {item_word(len(latest))}"
         lines = [f"• {model} → {version['folder_name']}"
                  for model, version in sorted(latest.items(), key=lambda item: item[0].casefold())]
         yield from chunks(header, lines or ["Собранных папок пока нет."])

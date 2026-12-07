@@ -115,7 +115,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, .file-picker:ha
 
 .review-title { padding-top: 20px; padding-bottom: 19px; }
 .review-title h1 { font-size: clamp(30px,2.8vw,40px); }
+.review-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; }
+.review-actions .secondary { min-height: 46px; padding: 0 18px; white-space: nowrap; }
 .version-bar { display: flex; align-items: stretch; gap: 18px; margin-top: 18px; padding: 15px 19px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.publish-status { margin-top: 10px; color: var(--muted); font-size: 13px; }
+.publish-status.complete { color: var(--blue-hover); font-weight: 600; }
+.publish-status.error { color: var(--error); }
 .version-control { flex: 0 0 200px; border-right: 1px solid var(--line); padding-right: 18px; }
 .version-control label, .folder-name-group span { display: block; margin-bottom: 5px; color: var(--subtle); font-size: 12px; font-weight: 600; }
 .version-bar select { width: 100%; min-height: 38px; padding: 0 34px 0 11px; border: 1px solid var(--line-strong); border-radius: 6px; background-color: #fff; color: var(--text); font-size: 13px; font-weight: 600; }
@@ -192,6 +197,7 @@ dialog p { margin: 17px 0 0; color: var(--subtle); font-size: 13px; line-height:
   .title-row h1, .review-title h1 { font-size: clamp(28px,7vw,36px); }
   .title-row .download { margin-top: 14px; }
   .review-title { align-items: flex-start; }
+  .review-actions { justify-content: flex-start; margin-top: 14px; }
   .input-grid { grid-template-columns: 1fr; margin-top: 17px; }
   .input-section { min-height: 0; }
   .version-bar { display: block; }
